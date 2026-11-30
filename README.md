@@ -39,13 +39,13 @@ parts of FMOD Ex).
 | Platform | State | Get it |
 |---|---|---|
 | [Windows](#windows) (x64, Win32) | Main target | Build from source |
-| [macOS](#macos) (Apple Silicon) | Plays | [Download](https://github.com/DustinHendrickson/wowdecomp/releases) or build from source |
-| [Nintendo Switch](#nintendo-switch) (homebrew) | Experimental | [Download](https://github.com/DustinHendrickson/wowdecomp/releases) or build from source |
-| [Android](#android) (arm64 phones and tablets) | Experimental | [Download](https://github.com/DustinHendrickson/wowdecomp/releases) or build from source |
+| [macOS](#macos) (Apple Silicon) | Plays | [Download](https://github.com/DustinHendrickson/dustins-client/releases) or build from source |
+| [Nintendo Switch](#nintendo-switch) (homebrew) | Experimental | [Download](https://github.com/DustinHendrickson/dustins-client/releases) or build from source |
+| [Android](#android) (arm64 phones and tablets) | Experimental | [Download](https://github.com/DustinHendrickson/dustins-client/releases) or build from source |
 
 All platforms build from one source tree; platform code lives in `Mac/`, `Switch/` and `Android/` folders next to
 the Windows code. The macOS, Switch and Android ports are in this fork
-([DustinHendrickson/wowdecomp](https://github.com/DustinHendrickson/wowdecomp)), not in the upstream repository.
+([DustinHendrickson/dustins-client](https://github.com/DustinHendrickson/dustins-client)), not in the upstream repository.
 
 ### What every platform needs
 
@@ -72,8 +72,8 @@ the Windows code. The macOS, Switch and Android ports are in this fork
 ### Getting the source
 
 ```bash
-git clone https://github.com/DustinHendrickson/wowdecomp.git
-cd wowdecomp
+git clone https://github.com/DustinHendrickson/dustins-client.git
+cd dustins-client
 ```
 
 In-source builds are refused, so every build below uses a separate `build/<platform>` folder.
@@ -128,7 +128,7 @@ client crashes. `Wow` is the same client without it.
 
 ### Installing a download
 
-1. Download `WoW-3.3.5a-macOS-arm64.zip` from the [releases page](https://github.com/DustinHendrickson/wowdecomp/releases)
+1. Download `WoW-3.3.5a-macOS-arm64.zip` from the [releases page](https://github.com/DustinHendrickson/dustins-client/releases)
    and unzip it.
 2. Put `World of Warcraft.app` in your 3.3.5a folder, next to its `Data` folder (where `Wow.exe` is).
 3. Set your server in `Data/<locale>/realmlist.wtf`.
@@ -184,7 +184,7 @@ in [docs/SWITCH_PORT.md](docs/SWITCH_PORT.md).
 
 ### Installing
 
-1. Download `WoW-3.3.5a-Switch.zip` from the [releases page](https://github.com/DustinHendrickson/wowdecomp/releases)
+1. Download `WoW-3.3.5a-Switch.zip` from the [releases page](https://github.com/DustinHendrickson/dustins-client/releases)
    and extract it at the root of the SD card. It puts the game at `sdmc:/switch/wow/WoW.nro`. (Built from source,
    copy `bin/Switch/WoW.nro` there yourself.)
 2. Copy your client's `Data` folder next to it, so you have:
@@ -239,7 +239,7 @@ Played by touch, with gamepads, keyboards and mice as extras. Port notes and sta
 ### Installing
 
 **1. Install the app.** Download `WoW-3.3.5a-Android-arm64.apk` from the
-[releases page](https://github.com/DustinHendrickson/wowdecomp/releases) on the device and open it, or from a
+[releases page](https://github.com/DustinHendrickson/dustins-client/releases) on the device and open it, or from a
 computer run `adb install WoW-3.3.5a-Android-arm64.apk`. Android asks to allow installs from your browser or file
 manager: allow it, then tap **Install**. The APK is signed with a development key, so Play Protect may warn about an
 unknown developer: choose **Install anyway**.
