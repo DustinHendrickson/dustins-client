@@ -48,6 +48,9 @@ local defaults = {
 local db
 local controls = {}         -- name -> { frame, key }: the areas the input layer knows
 local NUM_WHEEL = 12        -- the whole bar, keys 1 to =
+-- The layout editor (Edit layout in the menu): whether it's open, and where Layout puts each control before the
+-- player's changes. Its functions are filled in further down (one table: the main chunk is near Lua's 200 locals).
+local edit = { on = false, defaults = {} }
 
 -- The layout, in fractions of the screen's height (sizes keep their shape at any UI scale and screen width).
 local CORNER = 0.16         -- the jump button's center, in from the bottom right corner
@@ -577,7 +580,7 @@ local function SyncControls()
     local cursorFull = GetCursorInfo() and true or false
 
     for _, slot in ipairs(slots) do
-        slot:EnableMouse(cursorFull)
+        slot:EnableMouse(cursorFull or edit.on)
     end
 
     for name, control in pairs(controls) do
@@ -585,8 +588,9 @@ local function SyncControls()
         local sent = false
 
         -- With the actions ring open only its buttons count; with a spell or item on the cursor the wheel's buttons
-        -- are left to the UI, to take it (a tap or a drop on one puts it there).
-        local paused = (radialOpen and not control.radial) or (control.wheel and GetCursorInfo())
+        -- are left to the UI, to take it (a tap or a drop on one puts it there). While the layout is edited none
+        -- count: a finger on a control is the mouse, which moves it.
+        local paused = edit.on or (radialOpen and not control.radial) or (control.wheel and GetCursorInfo())
 
         if (not db.hidden or name == "toggle") and frame:IsVisible() and control.key and not paused then
             local left, bottom, right, top = Fractions(frame)
@@ -988,7 +992,9 @@ local styleButton = CreateFrame("Button", "TouchControlsMenuStyle", menu, "UIPan
 local helpButton = CreateFrame("Button", "TouchControlsMenuHelp", menu, "UIPanelButtonTemplate")
 local defaultsButton = CreateFrame("Button", "TouchControlsMenuDefaults", menu, "UIPanelButtonTemplate")
 local closeButton = CreateFrame("Button", "TouchControlsMenuClose", menu, "UIPanelButtonTemplate")
-local menuButtons = { styleButton, helpButton, defaultsButton, closeButton }
+edit.button = CreateFrame("Button", "TouchControlsMenuLayout", menu, "UIPanelButtonTemplate")
+edit.button:SetText("Edit layout")
+local menuButtons = { styleButton, helpButton, edit.button, defaultsButton, closeButton }
 
 for _, button in ipairs(menuButtons) do
     button:SetWidth(112)
@@ -1738,7 +1744,8 @@ local function FillMenu()
     local margin = height * 0.035      -- the dialog's border to the panels, and between them
     local inset = height * 0.025       -- a panel's edge to what's in it
     local titleHeight = height * 0.055 -- a panel's title
-    local buttonScale = height * 0.065 / 26
+    -- The buttons along the bottom a finger tall, or less where a narrow screen (a tablet's 4:3) can't fit them in a row.
+    local buttonScale = min(height * 0.065 / 26, (menuWidth - margin * 2) / (#menuButtons * 112 * 1.08))
     local buttonsHeight = 26 * buttonScale + margin
     local panelWidth = (menuWidth - margin * 3) / 2
     local panelHeight = menuHeight - margin * 2 - buttonsHeight
@@ -1795,15 +1802,14 @@ local function FillMenu()
         button:SetScale(buttonScale)
     end
 
-    styleButton:ClearAllPoints()
-    styleButton:SetPoint("BOTTOMLEFT", menu, "BOTTOMLEFT", margin / buttonScale, margin / buttonScale)
-    closeButton:ClearAllPoints()
-    closeButton:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -margin / buttonScale, margin / buttonScale)
-    -- How to play and Defaults between the two, a third of the way in from each side.
-    helpButton:ClearAllPoints()
-    helpButton:SetPoint("BOTTOM", menu, "BOTTOMLEFT", menuWidth * 0.37 / buttonScale, margin / buttonScale)
-    defaultsButton:ClearAllPoints()
-    defaultsButton:SetPoint("BOTTOM", menu, "BOTTOMLEFT", menuWidth * 0.63 / buttonScale, margin / buttonScale)
+    -- The style button at the left edge, Close at the right, the others evenly between.
+    local buttonWidth = 112 * buttonScale
+
+    for index, button in ipairs(menuButtons) do
+        local x = margin + buttonWidth * 0.5 + (index - 1) * (menuWidth - margin * 2 - buttonWidth) / (#menuButtons - 1)
+        button:ClearAllPoints()
+        button:SetPoint("BOTTOM", menu, "BOTTOMLEFT", x / buttonScale, margin / buttonScale)
+    end
 
     inMenu = true
 end
@@ -2023,7 +2029,40 @@ hooksecurefunc("UIParent_ManageFramePositions", function()
     end
 end)
 
-local function Layout()
+-- The layout the editor changes now: one for each style, and for the wheel each number of buttons.
+function edit.Key()
+    return db.style == "wheel" and "wheel" .. db.wheelCount or "bars"
+end
+
+-- What the player changed of a control in this layout (offsets in screen heights, a size multiple), or nil.
+function edit.Saved(name)
+    local layout = db.layouts and db.layouts[edit.Key()]
+    return layout and layout[name]
+end
+
+-- Sizes and places a round control where the layout has it (x, y its center), moved and sized as the player left it
+-- in the editor, and kept on the screen. Returns where it went.
+function edit.Put(name, frame, x, y, size)
+    local height = ScreenHeight()
+    local saved = edit.Saved(name)
+    local default = edit.defaults[name] or {}
+    edit.defaults[name] = default
+    default.x, default.y, default.size = x, y, size
+
+    if saved then
+        size = size * (saved.scale or 1)
+        x = min(max(x + (saved.x or 0) * height, size * 0.5), ScreenWidth() - size * 0.5)
+        y = min(max(y + (saved.y or 0) * height, size * 0.5), height - size * 0.5)
+    end
+
+    default.placedX, default.placedY = x, y
+    SizeRound(frame, size)
+    PlaceAt(frame, x, y)
+    return x, y
+end
+
+-- The controls' places and sizes, on their own so the editor can move them as a finger drags.
+local function PlaceControls()
     local width = ScreenWidth()
     local height = ScreenHeight()
     local wheel = db.style == "wheel"
@@ -2033,12 +2072,11 @@ local function Layout()
     local centerX = width - height * (wheel and CORNER or 0.32)
     local centerY = height * (wheel and CORNER or 0.32)
 
-    SizeRound(buttons.jump, height * JUMP_SIZE)
-    PlaceAt(buttons.jump, centerX, centerY)
+    -- The wheel goes round jump wherever the player has put it.
+    local jumpX, jumpY = edit.Put("jump", buttons.jump, centerX, centerY, height * JUMP_SIZE)
 
     -- The page button in the corner itself, below and right of jump.
-    SizeRound(buttons.page, height * PAGE_SIZE)
-    PlaceAt(buttons.page, width - height * 0.065, height * 0.065)
+    edit.Put("page", buttons.page, width - height * 0.065, height * 0.065, height * PAGE_SIZE)
 
     -- The wheel's arcs in the chosen size, the first keys on the inner one; the buttons past it hidden.
     local layout = WHEEL_LAYOUTS[db.wheelCount] or WHEEL_LAYOUTS[12]
@@ -2052,8 +2090,7 @@ local function Layout()
         for i = 1, row.count do
             local slot = slots[index]
             local angle = math.rad(row.count > 1 and from + (to - from) * (i - 1) / (row.count - 1) or (from + to) / 2)
-            SizeRound(slot, height * layout.slot)
-            PlaceAt(slot, centerX + math.cos(angle) * height * row.radius, centerY + math.sin(angle) * height * row.radius)
+            edit.Put("action" .. index, slot, jumpX + math.cos(angle) * height * row.radius, jumpY + math.sin(angle) * height * row.radius, height * layout.slot)
             slot:Show()
             index = index + 1
         end
@@ -2070,22 +2107,18 @@ local function Layout()
     classBarsRight = columnX - height * SMALL_SIZE * 0.6
 
     for i, name in ipairs({ "interact", "targetEnemy", "targetFriend", "leave" }) do
-        SizeRound(buttons[name], height * SMALL_SIZE)
-
         if wheel then
-            PlaceAt(buttons[name], columnX, height * (0.2 + 0.1 * (i - 1)))
+            edit.Put(name, buttons[name], columnX, height * (0.2 + 0.1 * (i - 1)), height * SMALL_SIZE)
         else
-            PlaceAt(buttons[name], centerX - height * 0.17, centerY - height * 0.05 + height * 0.11 * (i - 1))
+            edit.Put(name, buttons[name], centerX - height * 0.17, centerY - height * 0.05 + height * 0.11 * (i - 1), height * SMALL_SIZE)
         end
     end
 
     -- The emotes button, left of the targeting buttons (shown as the menu's option has it: ApplyHidden).
-    SizeRound(buttons.emote, height * SMALL_SIZE)
-
     if wheel then
-        PlaceAt(buttons.emote, columnX - height * SMALL_SIZE * 1.6, height * 0.3)
+        edit.Put("emote", buttons.emote, columnX - height * SMALL_SIZE * 1.6, height * 0.3, height * SMALL_SIZE)
     else
-        PlaceAt(buttons.emote, centerX - height * (0.17 + SMALL_SIZE * 1.6), centerY + height * 0.06)
+        edit.Put("emote", buttons.emote, centerX - height * (0.17 + SMALL_SIZE * 1.6), centerY + height * 0.06, height * SMALL_SIZE)
     end
 
     -- Chat, the character panel, the bags, the menu and the show / hide toggle at the top, between the unit frames and
@@ -2093,22 +2126,42 @@ local function Layout()
     local topRow = { "chat", "character", "bags", "actions", "modifier", "menu", "toggle" }
 
     for i, name in ipairs(topRow) do
-        SizeRound(buttons[name], height * SMALL_SIZE)
-        PlaceAt(buttons[name], width * 0.5 + (i - (#topRow + 1) / 2) * height * SMALL_SIZE * 1.35, height * (1 - SMALL_SIZE * 0.7))
+        edit.Put(name, buttons[name], width * 0.5 + (i - (#topRow + 1) / 2) * height * SMALL_SIZE * 1.35, height * (1 - SMALL_SIZE * 0.7), height * SMALL_SIZE)
     end
 
     -- The joystick's area: the bottom left, clear of the main bar (its experience bar, and the stance and pet bars
-    -- that start at its left end).
+    -- that start at its left end). The editor moves its bottom left corner and sizes it from there.
     local joystickWidth = wheel and width * 0.25 - 8 or width * 0.33
     local joystickBottom = wheel and 0 or (MainMenuBar:GetTop() or 53)
+    local joystickHeight = height * 0.48 - joystickBottom
+    local joystickLeft = 0
+    local saved = edit.Saved("joystick")
+    local default = edit.defaults.joystick or {}
+    edit.defaults.joystick = default
+    default.x, default.y = joystickLeft, joystickBottom
+
+    if saved then
+        joystickWidth = min(joystickWidth * (saved.scale or 1), width)
+        joystickHeight = min(joystickHeight * (saved.scale or 1), height)
+        joystickLeft = min(max(joystickLeft + (saved.x or 0) * height, 0), width - joystickWidth)
+        joystickBottom = min(max(joystickBottom + (saved.y or 0) * height, 0), height - joystickHeight)
+    end
+
+    default.placedX, default.placedY = joystickLeft, joystickBottom
 
     joystickArea:ClearAllPoints()
-    joystickArea:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 0, joystickBottom)
+    joystickArea:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", joystickLeft, joystickBottom)
     joystickArea:SetWidth(joystickWidth)
-    joystickArea:SetHeight(height * 0.48 - joystickBottom)
-    joystickRestX = min(0.14, joystickWidth / width * 0.55)
-    joystickRestY = (joystickBottom + height * 0.15) / height
+    joystickArea:SetHeight(joystickHeight)
+    -- The base rests in from the area's corner (as far as a small area has room for).
+    joystickRestX = (joystickLeft + min(width * 0.14, joystickWidth * 0.55)) / width
+    joystickRestY = (joystickBottom + min(height * 0.15, joystickHeight * 0.5)) / height
+end
 
+local function Layout()
+    local wheel = db.style == "wheel"
+
+    PlaceControls()
     PlaceChat()
 
     -- The menu's buttons aren't protected: it's ready even after a login in combat.
@@ -2285,11 +2338,13 @@ end
 
 local function ApplyHidden()
     local wheel = db.style == "wheel"
+    -- The layout editor shows them all, leave included, to be put in place.
+    local hidden = db.hidden and not edit.on
 
     for name, button in pairs(buttons) do
         if name ~= "toggle" then
             -- The page button with the wheel only; leave in a vehicle only; emotes when the option has it.
-            if not db.hidden and (name ~= "page" or wheel) and (name ~= "leave" or (CanExitVehicle and CanExitVehicle()))
+            if not hidden and (name ~= "page" or wheel) and (name ~= "leave" or edit.on or (CanExitVehicle and CanExitVehicle()))
                     and (name ~= "emote" or db.emoteButton) then
                 button:Show()
             else
@@ -2298,13 +2353,13 @@ local function ApplyHidden()
         end
     end
 
-    if db.hidden then
+    if hidden then
         joystickArea:Hide()
     else
         joystickArea:Show()
     end
 
-    if wheel and not db.hidden then
+    if wheel and not hidden then
         wheelFrame:Show()
     else
         wheelFrame:Hide()
@@ -2479,8 +2534,8 @@ addon:SetScript("OnUpdate", function(self, elapsed)
             ShowGroup(1)
         end
 
-        -- The leave button while there's a vehicle to leave.
-        local canLeave = not db.hidden and CanExitVehicle and CanExitVehicle() and true or false
+        -- The leave button while there's a vehicle to leave, and in the layout editor.
+        local canLeave = edit.on or not db.hidden and CanExitVehicle and CanExitVehicle() and true or false
 
         if canLeave ~= buttons.leave:IsShown() then
             if canLeave then
@@ -2590,6 +2645,8 @@ local function ResetDefaults()
 
     -- The one-time settings are made again now, not at the next login.
     db.displayChosen, db.autoLootChosen, db.graphicsChosen, db.glowChosen, db.touchSettingsChosen = true, true, true, true, true
+    -- Every control back where it started, in every layout.
+    db.layouts = nil
     TouchSettings()
     wheelOffset = 0
     wipe(bagPlaces)
@@ -2626,6 +2683,427 @@ StaticPopupDialogs["TOUCHCONTROLS_DEFAULTS"] = {
 defaultsButton:SetScript("OnClick", function()
     StaticPopup_Show("TOUCHCONTROLS_DEFAULTS")
 end)
+
+------------------------------------------------------------------------------------------------------------------------
+-- Edit layout: every control can be dragged where the player wants it and made smaller or larger, kept for each style
+-- and, for the wheel, each number of buttons (db.layouts, which Layout reads through edit.Put). While it's open the
+-- controls press nothing: a finger on one is the mouse (Input.cpp: on the UI a drag is a left drag), which moves it.
+-- In a function of its own: a do block's locals still count towards the main chunk's 200.
+
+function edit.Build()
+
+local NAMES = { jump = "Jump", page = "Page", interact = "Interact", targetEnemy = "Target enemy",
+    targetFriend = "Target friend", leave = "Leave vehicle", emote = "Emotes", chat = "Chat", character = "Character",
+    bags = "Bags", actions = "Actions", modifier = "Shift / Ctrl / Alt", menu = "Menu", toggle = "Show / hide",
+    joystick = "Joystick" }
+local SCALE_MIN, SCALE_MAX, SCALE_STEP = 0.5, 2, 0.1
+
+-- What can be moved: every round button, the wheel's, and the joystick's area.
+local frames = { joystick = joystickArea }
+
+for name, button in pairs(buttons) do
+    frames[name] = button
+end
+
+for index, slot in ipairs(slots) do
+    frames["action" .. index] = slot
+    NAMES["action" .. index] = "Wheel button " .. index
+end
+
+local selected      -- the control the size buttons change
+local drag          -- what a finger is moving: its name, its offset when the finger landed, and where the finger was
+local barX, barY    -- where the editor's bar is
+
+-- Behind the controls, over the world: a tap on nothing lets go of the selection, and a drag turns no camera.
+local catcher = CreateFrame("Frame", nil, UIParent)
+catcher:SetAllPoints(UIParent)
+catcher:SetFrameStrata("BACKGROUND")
+catcher:EnableMouse(true)
+catcher:Hide()
+
+local catcherShade = catcher:CreateTexture(nil, "BACKGROUND")
+catcherShade:SetAllPoints()
+catcherShade:SetTexture(0, 0, 0, 0.3)
+
+-- A gold frame round the selected control (it takes no touches: they go to the control under it).
+local marker = CreateFrame("Frame", nil, UIParent)
+marker:SetFrameStrata("MEDIUM")
+marker:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 16 })
+marker:SetBackdropBorderColor(1, 0.82, 0)
+marker:Hide()
+
+-- The joystick's area has nothing drawn but the resting base: while editing, it shows as a box with its name.
+local JOYSTICK_BACKDROP = { bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+    edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", tile = true, tileSize = 16, edgeSize = 16,
+    insets = { left = 4, right = 4, top = 4, bottom = 4 } }
+local joystickLabel = joystickArea:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+joystickLabel:SetPoint("CENTER")
+joystickLabel:SetText(NAMES.joystick)
+joystickLabel:Hide()
+
+-- The bar with the editor's buttons, in the open middle of the screen; it can be dragged out of the way too.
+local bar = CreateFrame("Frame", "TouchControlsLayout", UIParent)
+bar:SetFrameStrata("DIALOG")
+bar:SetToplevel(true)
+bar:EnableMouse(true)
+bar:SetBackdrop({
+    bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+    edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+    tile = true, tileSize = 32, edgeSize = 32,
+    insets = { left = 11, right = 12, top = 12, bottom = 11 },
+})
+bar:Hide()
+-- Back (Escape) closes it, as Done does.
+tinsert(UISpecialFrames, "TouchControlsLayout")
+
+local barTitle = bar:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+local barHint = bar:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+local barButtons = {}
+
+local function BarButton(text, onClick)
+    local button = CreateFrame("Button", nil, bar, "UIPanelButtonTemplate")
+    button:SetWidth(112)
+    button:SetHeight(26)
+    button:SetText(text)
+    button:SetScript("OnClick", onClick)
+    tinsert(barButtons, button)
+    return button
+end
+
+local function Round(value)
+    return floor(value * 10000 + 0.5) / 10000
+end
+
+-- The layout being edited, made if it isn't there yet; and the selected control's changes in it.
+local function Entry(name)
+    local key = edit.Key()
+    db.layouts = db.layouts or {}
+    db.layouts[key] = db.layouts[key] or {}
+    db.layouts[key][name] = db.layouts[key][name] or {}
+    return db.layouts[key][name]
+end
+
+-- A control's offset from where it starts, in screen heights, as it is placed now (kept on the screen).
+local function PlacedOffset(name)
+    local default = edit.defaults[name]
+    local height = ScreenHeight()
+    return (default.placedX - default.x) / height, (default.placedY - default.y) / height
+end
+
+-- After a drag or a size change: the saved offset is where the control really went, and a control back where it
+-- started with its own size is dropped from the layout (so is an empty layout).
+local function Settle(name)
+    local key = edit.Key()
+    local layout = db.layouts and db.layouts[key]
+    local entry = layout and layout[name]
+
+    if entry then
+        local x, y = PlacedOffset(name)
+        entry.x, entry.y = Round(x), Round(y)
+
+        if entry.x == 0 and entry.y == 0 and (entry.scale or 1) == 1 then
+            layout[name] = nil
+        end
+    end
+
+    if layout and not next(layout) then
+        db.layouts[key] = nil
+    end
+end
+
+local function UpdateBar()
+    local entry = selected and edit.Saved(selected)
+
+    if selected then
+        barTitle:SetText(format("%s, %d%%", NAMES[selected], (entry and entry.scale or 1) * 100 + 0.5))
+    elseif db.style == "wheel" then
+        barTitle:SetText(format("Edit layout: thumb wheel, %d buttons", db.wheelCount))
+    else
+        barTitle:SetText("Edit layout: action bars")
+    end
+
+    barHint:SetText("Drag a button or the joystick's box to move it. Tap one to change its size."
+        .. (db.style == "wheel" and " Jump brings the wheel with it." or ""))
+
+    for _, button in ipairs({ barButtons[1], barButtons[2] }) do
+        if selected then
+            button:Enable()
+        else
+            button:Disable()
+        end
+    end
+
+    barButtons[3]:SetText(selected and "Reset" or "Reset all")
+end
+
+local function Select(name)
+    selected = name
+
+    if name then
+        marker:ClearAllPoints()
+        marker:SetPoint("TOPLEFT", frames[name], "TOPLEFT", -6, 6)
+        marker:SetPoint("BOTTOMRIGHT", frames[name], "BOTTOMRIGHT", 6, -6)
+        marker:Show()
+    else
+        marker:Hide()
+    end
+
+    UpdateBar()
+end
+
+local function Resize(step)
+    if not selected then
+        return
+    end
+
+    local entry = Entry(selected)
+    entry.scale = Round(min(max((entry.scale or 1) + step, SCALE_MIN), SCALE_MAX))
+    PlaceControls()
+    Settle(selected)
+    UpdateBar()
+end
+
+-- A finger landing on a control selects it; a drag (the left button held) moves it.
+local function Grab(name, button)
+    Select(name)
+
+    if button == "LeftButton" and edit.defaults[name] then
+        local x, y = GetCursorPosition()
+        local scale = UIParent:GetEffectiveScale()
+        local offsetX, offsetY = PlacedOffset(name)
+        drag = { name = name, x = offsetX, y = offsetY, cursorX = x / scale, cursorY = y / scale }
+    end
+end
+
+local function Drop()
+    if not drag then
+        return
+    end
+
+    local name = drag.name
+    drag = nil
+
+    if name ~= "bar" then
+        Settle(name)
+        PlaceControls()
+        UpdateBar()
+    end
+end
+
+for name, frame in pairs(frames) do
+    frame:HookScript("OnMouseDown", function(self, button)
+        if edit.on then
+            Grab(name, button)
+        end
+    end)
+
+    frame:HookScript("OnMouseUp", function()
+        if edit.on then
+            Drop()
+        end
+    end)
+end
+
+catcher:SetScript("OnMouseDown", function()
+    if not drag then
+        Select(nil)
+    end
+end)
+
+catcher:SetScript("OnMouseUp", Drop)
+
+bar:SetScript("OnMouseDown", function(self, button)
+    if button == "LeftButton" and barX then
+        local x, y = GetCursorPosition()
+        local scale = UIParent:GetEffectiveScale()
+        drag = { name = "bar", x = barX, y = barY, cursorX = x / scale, cursorY = y / scale }
+    end
+end)
+
+bar:SetScript("OnMouseUp", Drop)
+
+local function PlaceBar(x, y)
+    barX, barY = x, y
+    bar:ClearAllPoints()
+    bar:SetPoint("CENTER", UIParent, "BOTTOMLEFT", x, y)
+end
+
+-- The control under the finger follows it, a frame at a time (the wheel with jump: PlaceControls places it round jump).
+bar:SetScript("OnUpdate", function()
+    if not drag then
+        return
+    end
+
+    -- A finger lifted off somewhere that didn't hear it.
+    if not IsMouseButtonDown("LeftButton") then
+        Drop()
+        return
+    end
+
+    local x, y = GetCursorPosition()
+    local scale = UIParent:GetEffectiveScale()
+    local dx, dy = x / scale - drag.cursorX, y / scale - drag.cursorY
+
+    if drag.name == "bar" then
+        PlaceBar(drag.x + dx, drag.y + dy)
+    else
+        local height = ScreenHeight()
+        local entry = Entry(drag.name)
+        entry.x, entry.y = drag.x + dx / height, drag.y + dy / height
+        PlaceControls()
+    end
+end)
+
+-- The bar's size from the screen's, its buttons a finger tall where they fit in a row. Returns its height.
+local function LayoutBar()
+    local width, height = ScreenWidth(), ScreenHeight()
+    local barWidth = min(width * 0.9, height * 1.3)
+    local margin = height * 0.022
+    local buttonScale = min(height * 0.055 / 26, (barWidth - margin * 2) / (#barButtons * 112 * 1.08))
+    local buttonWidth = 112 * buttonScale
+
+    -- The title, then the hint with room for two lines, then the buttons: low enough to fit between the top row and
+    -- the bars style's leave button.
+    barTitle:SetFont(barTitle:GetFont(), height * 0.034)
+    barTitle:ClearAllPoints()
+    barTitle:SetPoint("TOP", bar, "TOP", 0, -margin)
+    barHint:SetFont(barHint:GetFont(), height * 0.026)
+    barHint:SetWidth(barWidth - margin * 2)
+    barHint:ClearAllPoints()
+    barHint:SetPoint("TOP", bar, "TOP", 0, -(margin + height * 0.045))
+
+    for index, button in ipairs(barButtons) do
+        local x = margin + buttonWidth * 0.5 + (index - 1) * (barWidth - margin * 2 - buttonWidth) / (#barButtons - 1)
+        button:SetScale(buttonScale)
+        button:ClearAllPoints()
+        button:SetPoint("BOTTOM", bar, "BOTTOMLEFT", x / buttonScale, margin / buttonScale)
+    end
+
+    local barHeight = margin * 3 + height * 0.105 + 26 * buttonScale
+    bar:SetWidth(barWidth)
+    bar:SetHeight(barHeight)
+    return barHeight
+end
+
+StaticPopupDialogs["TOUCHCONTROLS_LAYOUTRESET"] = {
+    text = "Put every button in this layout back where it started?",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function()
+        if db.layouts then
+            db.layouts[edit.Key()] = nil
+        end
+
+        PlaceControls()
+        Select(nil)
+    end,
+    timeout = 0,
+    whileDead = 1,
+    hideOnEscape = 1,
+}
+
+BarButton("Smaller", function()
+    Resize(-SCALE_STEP)
+end)
+
+BarButton("Larger", function()
+    Resize(SCALE_STEP)
+end)
+
+BarButton("Reset", function()
+    if selected then
+        local layout = db.layouts and db.layouts[edit.Key()]
+
+        if layout then
+            layout[selected] = nil
+        end
+
+        Settle(selected)
+        PlaceControls()
+        UpdateBar()
+    else
+        StaticPopup_Show("TOUCHCONTROLS_LAYOUTRESET")
+    end
+end)
+
+BarButton(DONE or "Done", function()
+    bar:Hide()
+end)
+
+function edit.Start()
+    if edit.on then
+        return
+    end
+
+    -- The controls press nothing while it's open.
+    if InCombatLockdown() then
+        UIErrorsFrame:AddMessage("Touch Controls: after combat.", 1, 0.1, 0.1)
+        return
+    end
+
+    menu:Hide()
+    edit.on = true
+    drag = nil
+
+    for name, frame in pairs(frames) do
+        frame:EnableMouse(true)
+    end
+
+    catcher:Show()
+    joystickArea:SetBackdrop(JOYSTICK_BACKDROP)
+    joystickArea:SetBackdropColor(1, 0.82, 0, 0.35)
+    joystickArea:SetBackdropBorderColor(1, 0.82, 0)
+    joystickLabel:Show()
+
+    Layout()
+    ApplyHidden()
+    -- Just under the top row of buttons, above the wheel's reach on any screen shape.
+    local barHeight = LayoutBar()
+    PlaceBar(ScreenWidth() * 0.5, ScreenHeight() * (1 - SMALL_SIZE * 1.2 - 0.02) - barHeight * 0.5)
+    Select(nil)
+    bar:Show()
+end
+
+-- Done, Back, or combat starting: the controls work again, where they were left.
+function edit.Stop()
+    if not edit.on then
+        return
+    end
+
+    edit.on = false
+    drag = nil
+    Select(nil)
+
+    for name, frame in pairs(frames) do
+        frame:EnableMouse(false)
+    end
+
+    catcher:Hide()
+    joystickArea:SetBackdrop(nil)
+    joystickLabel:Hide()
+
+    if bar:IsShown() then
+        bar:Hide()
+    end
+
+    Refresh()
+end
+
+bar:SetScript("OnHide", edit.Stop)
+
+-- A fight needs the controls: the editor closes as it starts.
+bar:RegisterEvent("PLAYER_REGEN_DISABLED")
+bar:SetScript("OnEvent", function()
+    if edit.on then
+        bar:Hide()
+    end
+end)
+
+edit.button:SetScript("OnClick", edit.Start)
+
+end
+
+edit.Build()
 
 -- The character button shows the player's face.
 local function UpdatePortrait()
@@ -2705,6 +3183,8 @@ local HELP = {
         "|cffffd200The menu|r (gear) has every game window, your bag slots and the settings:",
         "Interface size, text size and chat text; render resolution and glow (lower for a cooler, longer-lasting phone); camera speed and invert; buttons on screen; battery saver.",
         "|cffffd200Action bars|r switches between the wheel and the game's own bars. |cffffd200Defaults|r puts every touch setting back.",
+        "|cffffd200Edit layout|r: drag any button, or the joystick's box, where you want it. Jump brings the wheel with it. Tap a button for Smaller, Larger and Reset; Done when you're finished.",
+        "Each style, and each number of wheel buttons, keeps its own layout.",
     } },
 }
 
@@ -3161,6 +3641,8 @@ SlashCmdList.TOUCHCONTROLS = function(message)
         SetStyle(message)
     elseif message == "help" then
         TouchControls_ShowHelp()
+    elseif message == "layout" then
+        edit.Start()
     elseif message == "debug" then
         -- Every control's area, in Logs/Console.txt.
         for name, control in pairs(controls) do
@@ -3187,6 +3669,6 @@ SlashCmdList.TOUCHCONTROLS = function(message)
         db.hidden = message == "hide"
         ApplyHidden()
     else
-        DEFAULT_CHAT_FRAME:AddMessage("Touch Controls: /touch help, /touch wheel, /touch bars (action buttons), /touch hide, /touch show.")
+        DEFAULT_CHAT_FRAME:AddMessage("Touch Controls: /touch help, /touch wheel, /touch bars (action buttons), /touch layout, /touch hide, /touch show.")
     end
 end

@@ -111,7 +111,8 @@ The client is written to `bin/Win/`:
 | `Wow` | `Wow64.exe` | `Wow32.exe` |
 
 `WowClient` is the client with a crash logger: it opens a console window and writes `WowClient_crash.log` when the
-client crashes. `Wow` is the same client without it.
+client crashes. `Wow` is the same client without it. Each link also writes a `.map` beside its program (`Wow64.map`,
+`WowClient64.map`): every function's address, for reading a crash address and for tools that patch a build.
 
 ### Running
 
@@ -185,8 +186,9 @@ in [docs/SWITCH_PORT.md](docs/SWITCH_PORT.md).
 ### Installing
 
 1. Download `WoW-3.3.5a-Switch.zip` from the [releases page](https://github.com/DustinHendrickson/dustins-client/releases)
-   and extract it at the root of the SD card. It puts the game at `sdmc:/switch/wow/WoW.nro`. (Built from source,
-   copy `bin/Switch/WoW.nro` there yourself.)
+   and extract it at the root of the SD card. It puts the game at `sdmc:/switch/wow/WoW.nro`, with `Wow.elf` beside
+   it: the same program with symbols, for reading crash logs and for tools that patch a build. (Built from source,
+   copy `bin/Switch/WoW.nro` and `bin/Switch/Wow.elf` there yourself.)
 2. Copy your client's `Data` folder next to it, so you have:
 
    ```
@@ -242,7 +244,9 @@ Played by touch, with gamepads, keyboards and mice as extras. Port notes and sta
 [releases page](https://github.com/DustinHendrickson/dustins-client/releases) on the device and open it, or from a
 computer run `adb install WoW-3.3.5a-Android-arm64.apk`. Android asks to allow installs from your browser or file
 manager: allow it, then tap **Install**. The APK is signed with a development key, so Play Protect may warn about an
-unknown developer: choose **Install anyway**.
+unknown developer: choose **Install anyway**. If Android says the app isn't installed because it conflicts with one
+already there (an earlier release signed with another key), uninstall World of Warcraft first: the `WoW335` folder
+with your game data and settings stays.
 
 **2. Allow file access.** Open World of Warcraft. It asks for **All files access**, because it reads its data from
 shared storage: tap **Allow**, turn on the switch for World of Warcraft on the page that opens, and go back. The game
@@ -287,6 +291,10 @@ edit the file on your computer before copying `Data`.
   interface size, text size, render resolution and a 30 fps battery saver), and an eye that hides the controls.
 - **Emotes:** the face button left of the target buttons opens a panel of emotes (/wave, /thank, /dance...); tap one.
   The touch menu's **Emote button** setting hides it.
+- **Edit layout** (in the touch menu, or `/touch layout`): drag any button, or the joystick's box, where you want it.
+  Jump brings the wheel with it. Tap a button for **Smaller**, **Larger** and **Reset**; **Reset all** puts the whole
+  layout back. Each style, and each number of wheel buttons, keeps its own layout. The menu's **Defaults** resets them
+  all.
 - A **How to play** guide opens the first time you enter the world, and any time from the touch menu.
 
 ### Files on the device

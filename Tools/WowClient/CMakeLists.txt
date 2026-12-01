@@ -46,7 +46,9 @@ target_include_directories(WowClient
 )
 
 if (WOWDECOMP_PLATFORM_WIN)
-    target_link_options(WowClient PRIVATE "/INCREMENTAL:NO" "/ENTRY:start")
+    # /MAP writes WowClient64.map (WowClient32.map) beside the program, as Wow's own link does: every function's
+    # address, for reading a crash address and for tools that find their way around a build.
+    target_link_options(WowClient PRIVATE "/INCREMENTAL:NO" "/ENTRY:start" "/MAP")
     target_link_libraries(WowClient PRIVATE dbghelp)
 endif ()
 

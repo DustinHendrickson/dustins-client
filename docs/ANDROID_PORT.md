@@ -316,6 +316,15 @@ vehicles' leave button, ground-targeted spells.
   - A guide, How to play with touch, opens by itself the first time in the world and from the menu's How to play
     button or /touch help: seven sections (moving and the camera, spells and the wheel, the top bar, reading and
     right-clicking, Shift / Ctrl / Alt, bags and items, menus and settings).
+  - Edit layout (the menu, or /touch layout) moves and sizes every control: each round button, jump (the wheel is
+    placed round wherever jump is), and the joystick's area (a box while editing; the base rests in from its corner).
+    While it is open SyncControls sends no control, so a finger on one is the mouse: the buttons and the area take the
+    mouse, and a drag (a left drag on the UI) moves the control a frame at a time. A full-screen frame at BACKGROUND
+    strata, above WorldFrame's WORLD, takes taps on nothing (letting go of the selection) so a drag turns no camera.
+    A tapped control gets Smaller and Larger (50% to 200%) and Reset; Reset all and Done; Back and combat close it.
+    Changes are saved in `TouchControlsDB.layouts`, keyed `wheel12`, `wheel8`, `wheel6`, `wheel4` and `bars`, as
+    offsets from Layout's place in screen heights and a size multiple, so a layout keeps its shape at any interface
+    size; a control is kept on the screen whatever screen the layout was saved on. Defaults clears every layout.
   - `/touch debug` logs the controls' areas and each bar page's used slots to `Logs/Console.txt`; the property
     `debug.wow.input` at 1 logs every touch, how it is routed and what goes to the game (`adb logcat -s WoWInput`).
   Not yet tested: pinch (the emulator does it with Ctrl and a drag), a hold on the world, two fingers at once, and
